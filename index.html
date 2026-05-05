@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HALLWAY #10</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', Courier, monospace; }
+        #ui {
+            position: absolute; top: 20px; left: 20px; color: #fff; pointer-events: none;
+            text-shadow: 2px 2px #000; z-index: 10;
+        }
+        #loop-status { font-size: 1.5rem; color: #ff0000; font-weight: bold; }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; width: 4px; height: 4px;
+            background: rgba(255,0,0,0.8); border-radius: 50%;
+            transform: translate(-50%, -50%); pointer-events: none;
+        }
+        #interaction-prompt {
+            position: absolute; bottom: 20%; width: 100%; text-align: center;
+            color: #fff; font-size: 1.2rem; opacity: 0; transition: opacity 0.2s;
+            pointer-events: none; text-transform: uppercase; letter-spacing: 2px;
+        }
+        #overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; display: flex; flex-direction: column;
+            justify-content: center; align-items: center; color: white; text-align: center;
+            z-index: 20; transition: opacity 1s;
+        }
+        #overlay h1 { font-size: 3.5rem; color: #cc0000; letter-spacing: 10px; margin-bottom: 20px; }
+        button {
+            padding: 15px 40px; font-size: 1.2rem; background: #400; color: #f00; border: 1px solid #c00;
+            cursor: pointer; margin-top: 30px; font-family: inherit; transition: 0.3s;
+        }
+        button:hover { background: #c00; color: #fff; }
+        #msg-box {
+            position: absolute; bottom: 100px; width: 100%; text-align: center;
+            color: #ff0000; font-size: 1.8rem; opacity: 0; transition: opacity 0.5s;
+            pointer-events: none; font-weight: bold; text-transform: uppercase;
+        }
+        #status-msg {
+            position: absolute; top: 80px; left: 20px; color: #aaa; font-size: 0.9rem;
+        }
+        #win-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #fff; color: #000; display: none; flex-direction: column;
+            justify-content: center; align-items: center; z-index: 30;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div id="loop-status">PRGORESS <span id="loop-count">0</span> / 10</div>
+        <div id="checkpoint-status">LAP PROGRESS: [ _ _ _ _ ]</div>
+    </div>
+    
+    <div id="status-msg"></div>
+    <div id="interaction-prompt">PRESS 'E' TO INTERACT</div>
+    <div id="crosshair"></div>
+
+    <div id="overlay">
+        <h1>HALLWAY #10</h1>
+        <p>The Mirror is the key. The Door is the end.</p>
+        <p><b>Watch for distortions in the reflection and the slamming of the gate.</b></p>
+        <p>E to enter the door. If safe, complete the lap first.</p>
+        <button id="start-btn">DESCEND</button>
+    </div>
+
+    <div id="msg-box">ANOMALY DETECTED</div>
+
+    <div id="win-screen">
+        <h1>THE LIGHT</h1>
+        <p>You escaped the hallway.. but at what cost?</p>
+        <button onclick="location.reload()">RESTART</button>
+    </div>
+
+    <script>
+        const GALLERY_IMGS = [
+            "https://images.unsplash.com/photo-1590860773825-ab6a016b2738?fm=jpg&q=60&w=1000",
+            "https://images.unsplash.com/photo-1545370192-c7c68d09f668?fm=jpg&q=60&w=1000",
+            "https://images.unsplash.com/photo-1748199810583-766ad2bf158f?fm=jpg&q=60&w=1000",
+            "https://images.unsplash.com/photo-1757767539186-54afd563b8a9?fm=jpg&q=60&w=1000",
+            "https://images.unsplash.com/photo-1741722603775-93e0b3430246?fm=jpg&q=60&w=1000",
+            "https://images.unsplash.com/photo-1700407413528-5814c40b3ad6?fm=jpg&q=60&w=1000",
+            "https://images.unsplash.com/photo-1509248961158-e54f6934749c?fm=jpg&q=60&w=1000",
+            "https://images.unsplash.com/photo-1698422501954-df59b764cde8?fm=jpg&q=60&w=1000"
+        ];
+        const ANOMALY_IMGS = [
+            "https://images.unsplash.com/photo-1674829763557-19283dbde6e5?fm=jpg&q=60&w=3000", // Cracked 1
+            "https://images.unsplash.com/photo-1561997968-aa846c2bf255?fm=jpg&q=60&w=3000", // Cracked 2
+            "https://images.unsplash.com/photo-1740573497124-ff93b792c2ec?fm=jpg&q=60&w=3000", // Ghost 1
+            "https://images.unsplash.com/photo-1760995421885-8618a5fe8110?fm=jpg&q=60&w=3000"  // Ghost 2
+        ];
+
+        let scene, camera, renderer, clock, loader, cubeCamera, cubeRenderTarget;
+        let keys = { w: false, a: false, s: false, d: false, e: false };
+        let isLocked = false;
+        
+        let currentLoop = 0;
+        let anomalyActive = false;
+        let currentAnomalyId = -1;
+        let checkpoints = [false, false, false, false];
+        let hasHeardSafe = false;
+
+        // Door State
+        let doorGroup, doorPivot;
+        let doorAnimationTime = 0;
+        let doorSlamming = false;
+
+        function createTexture(color1, color2, grain) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512; canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = color1; ctx.fillRect(0,0,512,512);
+            ctx.strokeStyle = color2;
+            for(let i=0; i<512; i+=grain) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + (Math.random()*10 - 5), 512); ctx.stroke();
+            }
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x010101);
+            scene.fog = new THREE.Fog(0x000000, 1, 12); 
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.rotation.order = 'YXZ';
+            
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.toneMapping = THREE.ReinhardToneMapping;
+            document.body.appendChild(renderer.domElement);
+
+            loader = new THREE.TextureLoader();
+
+            // Real-time Reflection setup
+            cubeRenderTarget = new THREE.WebGLCubeRenderTarget(512, { format: THREE.RGBFormat, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+            cubeCamera = new THREE.CubeCamera(0.1, 10, cubeRenderTarget);
+            scene.add(cubeCamera);
+
+            const flashlight = new THREE.SpotLight(0xffffff, 2.5, 15, Math.PI/4, 0.3, 1);
+            camera.add(flashlight);
+            flashlight.target = new THREE.Object3D();
+            camera.add(flashlight.target);
+            flashlight.target.position.set(0, 0, -1);
+            scene.add(camera);
+
+            const ambient = new THREE.AmbientLight(0xffffff, 0.15); 
+            scene.add(ambient);
+
+            clock = new THREE.Clock();
+
+            buildCorridor();
+            resetLoop();
+
+            window.addEventListener('keydown', (e) => { if(e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = true; });
+            window.addEventListener('keyup', (e) => { if(e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = false; });
+            document.getElementById('start-btn').addEventListener('click', () => document.body.requestPointerLock());
+
+            document.addEventListener('pointerlockchange', () => {
+                isLocked = document.pointerLockElement === document.body;
+                document.getElementById('overlay').style.opacity = isLocked ? '0' : '1';
+                document.getElementById('overlay').style.pointerEvents = isLocked ? 'none' : 'auto';
+            });
+
+            document.addEventListener('mousemove', (e) => {
+                if (isLocked) {
+                    camera.rotation.y -= e.movementX * 0.002;
+                    camera.rotation.x -= e.movementY * 0.002;
+                    camera.rotation.x = Math.max(-1.5, Math.min(1.5, camera.rotation.x));
+                }
+            });
+
+            animate();
+        }
+
+        let paintings = [], exitSign, corridorLights = [], shadowFigure, mirrorMesh;
+
+        function buildCorridor() {
+            const woodTex = createTexture('#322118', '#1e140f', 20);
+            woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping; woodTex.repeat.set(2, 1);
+            const wallMat = new THREE.MeshStandardMaterial({ map: woodTex });
+            const floorMat = new THREE.MeshStandardMaterial({ map: createTexture('#150c08', '#000000', 10) });
+
+            const pillar = new THREE.Mesh(new THREE.BoxGeometry(6, 4, 6), wallMat);
+            scene.add(pillar);
+
+            const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), floorMat);
+            floor.rotation.x = -Math.PI/2; floor.position.y = -1.95;
+            scene.add(floor);
+
+            const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshStandardMaterial({ color: 0x0a0a0a }));
+            ceiling.rotation.x = Math.PI/2; ceiling.position.y = 1.95;
+            scene.add(ceiling);
+
+            // GALLERY PAINTINGS (8 frames)
+            const pPositions = [
+                { pos: [4.95, 0, -2], rot: -Math.PI/2 }, { pos: [4.95, 0, 2], rot: -Math.PI/2 },
+                { pos: [2, 0, 4.95], rot: Math.PI }, { pos: [-2, 0, 4.95], rot: Math.PI },
+                { pos: [-4.95, 0, 2], rot: Math.PI/2 }, { pos: [-4.95, 0, -2], rot: Math.PI/2 },
+                { pos: [-2, 0, -4.95], rot: 0 }, { pos: [2, 0, -4.95], rot: 0 }
+            ];
+
+            pPositions.forEach((data, i) => {
+                const group = new THREE.Group();
+                const frame = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.6), new THREE.MeshStandardMaterial({ color: 0x221105 }));
+                const art = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.4), new THREE.MeshBasicMaterial());
+                art.position.z = 0.01; group.add(frame); group.add(art);
+                group.position.set(data.pos[0], data.pos[1], data.pos[2]);
+                group.rotation.y = data.rot; scene.add(group);
+                paintings.push({ group, art, frame });
+            });
+
+            // THE MIRROR (Real Reflection)
+            mirrorMesh = new THREE.Mesh(
+                new THREE.PlaneGeometry(1.8, 2.8),
+                new THREE.MeshStandardMaterial({ 
+                    envMap: cubeRenderTarget.texture, 
+                    metalness: 1, 
+                    roughness: 0,
+                    color: 0x888888 
+                })
+            );
+            mirrorMesh.position.set(4.93, -0.4, 0); mirrorMesh.rotation.y = -Math.PI/2;
+            scene.add(mirrorMesh);
+            cubeCamera.position.copy(mirrorMesh.position);
+
+            // THE DOOR (Pivot for animation)
+            doorGroup = new THREE.Group();
+            doorPivot = new THREE.Group();
+            const actualDoor = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2.8), new THREE.MeshStandardMaterial({ color: 0x2b1a10 }));
+            actualDoor.position.x = 0.8; // Move mesh so pivot is at the edge
+            doorPivot.add(actualDoor);
+            doorPivot.position.x = -0.8; // Offset back
+            doorGroup.add(doorPivot);
+            doorGroup.position.set(0, -0.4, -4.95);
+            scene.add(doorGroup);
+
+            exitSign = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.2), new THREE.MeshBasicMaterial({ color: 0x00ff00 }));
+            exitSign.position.set(0, 1.2, -4.9);
+            scene.add(exitSign);
+
+            shadowFigure = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 2.6), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0 }));
+            shadowFigure.position.set(-4.8, -0.6, 0); shadowFigure.rotation.y = Math.PI/2;
+            scene.add(shadowFigure);
+
+            for(let i=0; i<4; i++) {
+                const l = new THREE.PointLight(0xfff0dd, 0.4, 10);
+                l.position.set((i<2?4:-4), 1.8, (i%2==0?4:-4));
+                scene.add(l); corridorLights.push(l);
+            }
+        }
+
+        function resetLoop() {
+            camera.position.set(0, 0, -3.5);
+            camera.rotation.set(0, 0, 0);
+            checkpoints = [false, false, false, false];
+            hasHeardSafe = false;
+            updateUI();
+
+            anomalyActive = Math.random() > 0.45;
+            currentAnomalyId = anomalyActive ? Math.floor(Math.random() * 25) : -1;
+
+            // Reset Door Animation
+            doorPivot.rotation.y = -Math.PI / 1.5; // Start open
+            doorSlamming = true;
+            doorAnimationTime = 0;
+
+            // Reset Visuals
+            paintings.forEach((p, i) => {
+                p.group.visible = true; p.group.rotation.z = 0; p.group.scale.set(1,1,1);
+                p.art.material.map = loader.load(GALLERY_IMGS[i]);
+                p.art.material.color.set(0xffffff);
+            });
+            mirrorMesh.material.color.set(0x888888);
+            mirrorMesh.visible = true; mirrorMesh.rotation.z = 0;
+            exitSign.material.color.set(0x00ff00);
+            corridorLights.forEach(l => { l.intensity = 0.4; l.color.set(0xfff0dd); });
+            shadowFigure.material.opacity = 0;
+
+            if (anomalyActive) applyAnomaly(currentAnomalyId);
+        }
+
+        function applyAnomaly(id) {
+            const targetIdx = Math.floor(Math.random() * 8);
+            switch(id) {
+                case 0: paintings[targetIdx].group.rotation.z = 0.2; break;
+                case 1: paintings[targetIdx].group.visible = false; break;
+                case 2: mirrorMesh.material.color.set(0x550000); break; // Bloody Mirror
+                case 3: mirrorMesh.visible = false; break; // Mirror Gone
+                case 4: mirrorMesh.rotation.z = 0.1; break; // Skewed Mirror
+                case 5: paintings[targetIdx].art.material.map = loader.load(ANOMALY_IMGS[2]); break; // Ghost Figure in art
+                case 6: exitSign.material.color.set(0xff0000); break;
+                case 7: shadowFigure.material.opacity = 1; break;
+                case 8: corridorLights.forEach(l => l.color.set(0xff0000)); break;
+                case 9: mirrorMesh.material.map = loader.load(ANOMALY_IMGS[0]); break; // Cracked Mirror
+                case 10: camera.fov = 110; camera.updateProjectionMatrix(); break;
+                case 11: scene.fog.far = 3; break;
+                case 12: paintings[targetIdx].art.material.color.set(0xff0000); break;
+                case 13: corridorLights.forEach(l => l.intensity = Math.random() * 2); break;
+                case 14: mirrorMesh.scale.x = 0.1; break;
+                case 15: shadowFigure.position.set(0, -0.6, 4.8); shadowFigure.rotation.y = 0; shadowFigure.material.opacity = 0.9; break;
+                case 16: mirrorMesh.material.color.set(0x000000); break; // Dark Void Mirror
+                case 17: paintings[targetIdx].group.scale.set(0.1, 0.1, 1); break;
+                case 18: corridorLights.forEach(l => l.intensity = 0.05); break;
+                case 19: exitSign.visible = false; break;
+                case 20: shadowFigure.material.color.set(0xffffff); shadowFigure.material.opacity = 0.1; break;
+                case 21: paintings[targetIdx].group.position.y = 1.0; break;
+                case 22: doorPivot.rotation.y = 0; doorSlamming = false; break; // Door already closed (No slam)
+                case 23: paintings[targetIdx].group.rotation.x = -0.5; break;
+                case 24: corridorLights[0].intensity = 0; corridorLights[1].intensity = 0; break;
+            }
+        }
+
+        function updateUI() {
+            document.getElementById('loop-count').innerText = currentLoop;
+            document.getElementById('checkpoint-status').innerText = `LAP: [ ${checkpoints.map(c => c ? 'X' : '_').join(' ')} ]`;
+            document.getElementById('status-msg').innerText = hasHeardSafe ? "GALLERY SAFE. EXIT." : "INSPECT THE HALL.";
+        }
+
+        function logic() {
+            const p = camera.position;
+            const nearDoor = (p.z < -4.3 && Math.abs(p.x) < 1.5);
+            if (nearDoor) {
+                document.getElementById('interaction-prompt').style.opacity = 1;
+                if (keys.e) processDoor();
+            } else {
+                document.getElementById('interaction-prompt').style.opacity = 0;
+            }
+
+            if (p.x > 3 && p.z < -3) checkpoints[0] = true;
+            if (p.x > 3 && p.z > 3) checkpoints[1] = true;
+            if (p.x < -3 && p.z > 3) checkpoints[2] = true;
+            if (p.x < -3 && p.z < -3) checkpoints[3] = true;
+
+            if (checkpoints.every(c => c) && !anomalyActive && !hasHeardSafe) {
+                hasHeardSafe = true;
+                showMsg("THIS ROOM HAS NO ANOMALIES", "#44ff44");
+            }
+            updateUI();
+        }
+
+        function processDoor() {
+            const lapDone = checkpoints.every(c => c);
+            if (anomalyActive && !lapDone) {
+                currentLoop++; showMsg("Anomaly Identified", "#44ff44");
+                checkWin();
+            } else if (!anomalyActive && lapDone) {
+                currentLoop++; showMsg("Advancing Loop", "#ffffff");
+                checkWin();
+            } else {
+                currentLoop = 0; showMsg("Loop Reset", "#ff0000");
+                checkWin();
+            }
+            keys.e = false;
+        }
+
+        function checkWin() {
+            if (currentLoop >= 10) {
+                document.getElementById('win-screen').style.display = 'flex';
+                document.exitPointerLock();
+            } else resetLoop();
+        }
+
+        function showMsg(txt, color) {
+            const box = document.getElementById('msg-box');
+            box.innerText = txt; box.style.color = color; box.style.opacity = 1;
+            setTimeout(() => box.style.opacity = 0, 3000);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if (isLocked) {
+                const delta = clock.getDelta();
+                const speed = 4;
+                const yaw = camera.rotation.y;
+                const move = new THREE.Vector3();
+                if (keys.w) move.z -= 1; if (keys.s) move.z += 1;
+                if (keys.a) move.x -= 1; if (keys.d) move.x += 1;
+                move.normalize();
+                const worldMove = new THREE.Vector3(move.x * Math.cos(yaw) + move.z * Math.sin(yaw), 0, move.x * -Math.sin(yaw) + move.z * Math.cos(yaw));
+                camera.position.addScaledVector(worldMove, speed * delta);
+                
+                const lim = 4.4; const pLim = 3.4;
+                camera.position.x = Math.max(-lim, Math.min(lim, camera.position.x));
+                camera.position.z = Math.max(-lim, Math.min(lim, camera.position.z));
+                if (Math.abs(camera.position.x) < pLim && Math.abs(camera.position.z) < pLim) {
+                    if (Math.abs(camera.position.x) > Math.abs(camera.position.z)) camera.position.x = pLim * Math.sign(camera.position.x);
+                    else camera.position.z = pLim * Math.sign(camera.position.z);
+                }
+
+                // Door Slamming Animation
+                if (doorSlamming) {
+                    doorAnimationTime += delta * 5;
+                    doorPivot.rotation.y = THREE.MathUtils.lerp(-Math.PI/1.5, 0, Math.min(doorAnimationTime, 1));
+                    if (doorAnimationTime >= 1.2) doorSlamming = false;
+                }
+
+                // Update Mirror Reflection
+                mirrorMesh.visible = false; // Hide mirror to prevent reflecting itself
+                cubeCamera.update(renderer, scene);
+                mirrorMesh.visible = true;
+
+                logic();
+            }
+            renderer.render(scene, camera);
+        }
+
+        window.onload = init;
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
